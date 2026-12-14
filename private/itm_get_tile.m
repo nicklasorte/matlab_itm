@@ -1,4 +1,4 @@
-function file = itm_get_tile(source, tile_lat, tile_lon, terrain_dir, download)
+function file = itm_get_tile(source, tile_lat, tile_lon, terrain_dir, download, forget)
 %ITM_GET_TILE Local path to a 1 x 1 degree terrain tile, downloading it once.
 %   file = ITM_GET_TILE(source, tile_lat, tile_lon, terrain_dir, download)
 %   returns the cached GeoTIFF for the tile whose south-west corner is
@@ -37,6 +37,9 @@ function file = itm_get_tile(source, tile_lat, tile_lon, terrain_dir, download)
 %   compiled app on a machine without internet reports a missing tile
 %   (itm:terrain:TileMissing) instead of a network error.
 %
+%   forget (optional, false): drop the remembered path first, for a tile
+%   that was deleted because it couldn't be read.
+%
 %   Adapted from p2001_dem_tile_rev1 in nicklasorte/itu_p2001.
 
 % Resolved paths are remembered for the session, so repeated calls for a
@@ -48,6 +51,9 @@ if isempty(memo)
 end
 key = sprintf('%s|%d|%d|%s|%s|%s', source, tile_lat, tile_lon, terrain_dir, ...
     getenv('ITU_P2001_CACHE'), getenv('MATLAB_ITM_SHARE_P2001_CACHE'));
+if nargin >= 6 && forget && isKey(memo, key)
+    remove(memo, key);
+end
 if isKey(memo, key)
     file = memo(key);
     return

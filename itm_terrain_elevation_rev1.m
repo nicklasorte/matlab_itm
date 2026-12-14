@@ -170,7 +170,7 @@ warning('itm:terrain:RefetchTile', 'Terrain tile %s can''t be read (%s); deletin
 delete_quietly(file);
 delete_quietly(side(1));
 delete_quietly(side(2));
-file = itm_get_tile(source, tile_lat, tile_lon, char(options.terrain_dir), options.download);
+file = itm_get_tile(source, tile_lat, tile_lon, char(options.terrain_dir), options.download, true);
 try
     [F, G] = tile_cache(file, sidecar_dir, options.cache_gb);
 catch ME
