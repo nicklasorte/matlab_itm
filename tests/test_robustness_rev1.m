@@ -133,6 +133,36 @@ classdef test_robustness_rev1 < matlab.unittest.TestCase
             tc.verifyEqual(itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=false), z_ref);
         end
 
+        function unreadable_tile_is_deleted_and_fetched_again(tc)
+            % A GeoTIFF whose header reads but whose data is cut off (a
+            % partial download or copy): the tile and its decoded cache are
+            % deleted and the tile is fetched again, once. With downloads
+            % off, the error says the tile is missing, and the bad file is
+            % gone so a connected run fetches it.
+            src = tc.cached_tile('USGS_1_n39w077.tif');
+            dir_ = tc.tile_folder_with(src);
+            [la, lo] = tc.points(38, -77, 200);
+            clear functions %#ok<CLFUNC>
+            z_ref = itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=false);
+            tif = fullfile(dir_, 'usgs3dep', 'USGS_1_n39w077.tif');
+            side = tif + [".zcache", ".rcache.mat"];
+            bytes = read_bytes(tif);
+            cut = bytes(1:floor(numel(bytes) / 3));               % header kept, data cut off
+            for s = side
+                delete(s);                                          % force a decode of the GeoTIFF
+            end
+            write_bytes(tif, cut);
+            clear functions %#ok<CLFUNC>
+            tc.verifyError(@() itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=false), ...
+                'itm:terrain:TileMissing');
+            tc.verifyFalse(isfile(tif), 'the unreadable tile was not deleted');
+            write_bytes(tif, cut);
+            clear functions %#ok<CLFUNC>
+            z = itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=true);
+            tc.verifyEqual(z, z_ref, 'elevations after fetching the tile again');
+            tc.verifyEqual(dir(tif).bytes, numel(bytes), 'the tile was not fetched again');
+        end
+
         function antimeridian_path(tc)
             % Taveuni, Fiji: the path crosses 180 degrees longitude
             tc.need_network();
