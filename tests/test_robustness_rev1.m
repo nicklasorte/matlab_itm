@@ -151,9 +151,10 @@ classdef test_robustness_rev1 < matlab.unittest.TestCase
             r_file = fullfile(dir_, 'usgs3dep', 'USGS_1_n39w077.tif.rcache.mat');
             old_ms = 946684800000;                       % 2000-01-01 in ms since 1970
             java.io.File(z_file).setLastModified(old_ms);
-            fileattrib(r_file, '-r', 'a');
-            tc.addTeardown(@() fileattrib(r_file, '+r', 'a'));
-            tm = timer(StartDelay=0.01, TimerFcn=@(~, ~) fileattrib(r_file, '+r', 'a'));
+            jf = java.io.File(r_file);
+            tc.assumeTrue(jf.setReadable(false, false), 'Read permission can''t be removed here');
+            tc.addTeardown(@() jf.setReadable(true, false));
+            tm = timer(StartDelay=0.01, TimerFcn=@(~, ~) jf.setReadable(true, false));
             tc.addTeardown(@() delete(tm));
             clear functions %#ok<CLFUNC>
             start(tm);
