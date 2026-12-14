@@ -111,9 +111,11 @@ for attempt = 1:max_tries
     end
 end
 
-% Confirm the download is a readable raster before publishing it
+% Confirm the download is a readable raster before publishing it: read the
+% whole grid, not just the header (georasterinfo passes a file whose data
+% is cut off).
 try
-    georasterinfo(tmp);
+    readgeoraster(tmp, 'OutputType', 'single');
 catch ME
     delete_quietly(tmp);
     error('itm:terrain:BadTile', 'Downloaded tile %s is not a readable GeoTIFF: %s', url, ME.message);
