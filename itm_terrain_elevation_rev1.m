@@ -217,25 +217,15 @@ function [Z, R] = read_tile(file, sidecar_base)
 zfile = string(sidecar_base) + ".zcache";
 rfile = string(sidecar_base) + ".rcache.mat";
 if isfile(zfile) && isfile(rfile)
-    ok = false;
-    try
-        s = load(rfile, 'R', 'sz');
-        % Check the byte count first: fread pads a short last column with
-        % zeros, so a truncated file would otherwise pass a size check.
-        d = dir(zfile);
-        if d.bytes == 4 * prod(s.sz)
-            fid = fopen(zfile, 'r');
-            if fid >= 0
-                Z = fread(fid, [s.sz(1) s.sz(2)], '*single');
-                fclose(fid);
-                ok = isequal(size(Z), s.sz);
-            end
-        end
-    catch
-        ok = false;
+    [ok, Z, R] = read_sidecars(zfile, rfile);
+    if ~ok
+        % On a network folder another process may be replacing the files
+        % right now, so a good copy can fail to open for a moment: wait
+        % and look once more before treating it as corrupt.
+        pause(0.5);
+        [ok, Z, R] = read_sidecars(zfile, rfile);
     end
     if ok
-        R = s.R;
         return
     end
     % Corrupt or partial cache: remove it so it is rewritten from the
@@ -250,6 +240,29 @@ if ~isempty(info.MissingDataIndicator)
 end
 Z(Z < -1000) = NaN;            % guard against unflagged fill values
 write_sidecars(Z, R, zfile, rfile);
+end
+
+function [ok, Z, R] = read_sidecars(zfile, rfile)
+ok = false;
+Z = [];
+R = [];
+try
+    s = load(rfile, 'R', 'sz');
+    % Check the byte count first: fread pads a short last column with
+    % zeros, so a truncated file would otherwise pass a size check.
+    d = dir(zfile);
+    if isscalar(d) && d.bytes == 4 * prod(s.sz)
+        fid = fopen(zfile, 'r');
+        if fid >= 0
+            Z = fread(fid, [s.sz(1) s.sz(2)], '*single');
+            fclose(fid);
+            ok = isequal(size(Z), s.sz);
+            R = s.R;
+        end
+    end
+catch
+    ok = false;
+end
 end
 
 function write_sidecars(Z, R, zfile, rfile)
@@ -311,12 +324,17 @@ end
 end
 
 function delete_quietly(f)
+% Another process can delete the file between isfile and delete; delete
+% then warns (it doesn't error), so that warning is turned off here.
+w = warning('off', 'MATLAB:DELETE:FileNotFound');
+restore = onCleanup(@() warning(w));
 try
     if isfile(f)
         delete(f);
     end
 catch
 end
+clear restore
 end
 
 function c = now_counter()
