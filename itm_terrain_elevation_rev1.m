@@ -130,7 +130,7 @@ for k = 1:size(keys, 1)
     if file == ""
         continue
     end
-    [F, G] = tile_cache(file, sidecar_dir, options.cache_gb);
+    [F, G] = tile_or_fetch_again(file, source, keys(k, 1), keys(k, 2), sidecar_dir, options);
     pick = which_tile == k;
     has_tile(pick) = true;
     % Clamp into the raster limits: Copernicus tiles stop one posting
@@ -143,6 +143,39 @@ for k = 1:size(keys, 1)
     % arithmetic as geographicToIntrinsic at a tenth of its cost.
     [x, y] = intrinsic(G, la, lo);
     z(pick) = F(y, x);
+end
+end
+
+function [F, G] = tile_or_fetch_again(file, source, tile_lat, tile_lon, sidecar_dir, options)
+% Read a tile; if this tool's cached copy can't be read (a partial download
+% or copy whose header reads but whose data is cut off), delete it and its
+% decoded cache, fetch it again once, and read it again. A bad tile in
+% another tool's cache (itu_p2001, earlier defaults) isn't deleted: the
+% error names it.
+try
+    [F, G] = tile_cache(file, sidecar_dir, options.cache_gb);
+    return
+catch ME
+    first = ME;
+end
+own = startsWith(string(file), string(fullfile(options.terrain_dir, source)) + filesep);
+[~, base, ext] = fileparts(file);
+side = string(fullfile(sidecar_dir, base + ext)) + [".zcache", ".rcache.mat"];
+if ~own
+    error('itm:terrain:BadTile', ['Terrain tile %s, in another tool''s cache, can''t be read: %s ' ...
+        'Delete it (and %s, %s if they exist) and run again.'], file, first.message, side(1), side(2));
+end
+warning('itm:terrain:RefetchTile', 'Terrain tile %s can''t be read (%s); deleting it and fetching it again.', ...
+    file, first.message);
+delete_quietly(file);
+delete_quietly(side(1));
+delete_quietly(side(2));
+file = itm_get_tile(source, tile_lat, tile_lon, char(options.terrain_dir), options.download, true);
+try
+    [F, G] = tile_cache(file, sidecar_dir, options.cache_gb);
+catch ME
+    error('itm:terrain:BadTile', 'Terrain tile %s can''t be read even after fetching it again: %s', ...
+        file, ME.message);
 end
 end
 

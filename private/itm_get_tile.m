@@ -1,4 +1,4 @@
-function file = itm_get_tile(source, tile_lat, tile_lon, terrain_dir, download)
+function file = itm_get_tile(source, tile_lat, tile_lon, terrain_dir, download, forget)
 %ITM_GET_TILE Local path to a 1 x 1 degree terrain tile, downloading it once.
 %   file = ITM_GET_TILE(source, tile_lat, tile_lon, terrain_dir, download)
 %   returns the cached GeoTIFF for the tile whose south-west corner is
@@ -29,13 +29,16 @@ function file = itm_get_tile(source, tile_lat, tile_lon, terrain_dir, download)
 %     5. For Copernicus, the bucket's tileList.txt (cached once): absent
 %        means ocean, without a request, so a network or proxy error is
 %        never mistaken for open water.
-%     6. Download with websave to a temporary file, validated as a raster,
-%        then renamed into place atomically (first writer wins), so several
-%        processes can share one cache folder.
+%     6. Download with websave to a temporary file, validated by reading
+%        the whole raster, then renamed into place atomically (first writer
+%        wins), so several processes can share one cache folder.
 %
 %   MATLAB_ITM_OFFLINE=1 turns downloads off whatever download says, so a
 %   compiled app on a machine without internet reports a missing tile
 %   (itm:terrain:TileMissing) instead of a network error.
+%
+%   forget (optional, false): drop the remembered path first, for a tile
+%   that was deleted because it couldn't be read.
 %
 %   Adapted from p2001_dem_tile_rev1 in nicklasorte/itu_p2001.
 
@@ -48,6 +51,9 @@ if isempty(memo)
 end
 key = sprintf('%s|%d|%d|%s|%s|%s', source, tile_lat, tile_lon, terrain_dir, ...
     getenv('ITU_P2001_CACHE'), getenv('MATLAB_ITM_SHARE_P2001_CACHE'));
+if nargin >= 6 && forget && isKey(memo, key)
+    remove(memo, key);
+end
 if isKey(memo, key)
     file = memo(key);
     return
@@ -111,9 +117,11 @@ for attempt = 1:max_tries
     end
 end
 
-% Confirm the download is a readable raster before publishing it
+% Confirm the download is a readable raster before publishing it: read the
+% whole grid, not just the header (georasterinfo passes a file whose data
+% is cut off).
 try
-    georasterinfo(tmp);
+    readgeoraster(tmp, 'OutputType', 'single');
 catch ME
     delete_quietly(tmp);
     error('itm:terrain:BadTile', 'Downloaded tile %s is not a readable GeoTIFF: %s', url, ME.message);
