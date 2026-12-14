@@ -222,7 +222,7 @@ if isfile(zfile) && isfile(rfile)
         % On a network folder another process may be replacing the files
         % right now, so a good copy can fail to open for a moment: wait
         % and look once more before treating it as corrupt.
-        pause(0.25);
+        pause(0.5);
         [ok, Z, R] = read_sidecars(zfile, rfile);
     end
     if ok

@@ -137,10 +137,12 @@ classdef test_robustness_rev1 < matlab.unittest.TestCase
             % On a network folder a reader can fail to open a side file for
             % a moment while another process replaces it. The reader must
             % look again before deleting a good decoded copy. Here the
-            % .rcache.mat can't be read until a timer restores it; timers
-            % only run while MATLAB pauses, so without a retry the copy is
-            % deleted and rewritten (new .zcache time), and with one it is
-            % kept (the old time stays).
+            % .rcache.mat can't be read until a background shell restores
+            % it 0.2 s after the call starts. The first read comes within
+            % about 0.05 s and fails; without a retry the copy is deleted
+            % and rewritten (new .zcache time); with the 0.5 s retry it is
+            % read again and kept (the old time stays). A MATLAB timer
+            % can't do this: it can fire inside the call, before the read.
             tc.assumeFalse(ispc, 'File permissions work differently on Windows');
             src = tc.cached_tile('USGS_1_n39w077.tif');
             dir_ = tc.tile_folder_with(src);
@@ -154,10 +156,9 @@ classdef test_robustness_rev1 < matlab.unittest.TestCase
             jf = java.io.File(r_file);
             tc.assumeTrue(jf.setReadable(false, false), 'Read permission can''t be removed here');
             tc.addTeardown(@() jf.setReadable(true, false));
-            tm = timer(StartDelay=0.01, TimerFcn=@(~, ~) jf.setReadable(true, false));
-            tc.addTeardown(@() delete(tm));
             clear functions %#ok<CLFUNC>
-            start(tm);
+            status = system(sprintf('(sleep 0.2; chmod a+r "%s") > /dev/null 2>&1 &', r_file));
+            tc.assertEqual(status, 0);
             z = itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=false);
             tc.verifyEqual(z, z_ref);
             tc.verifyEqual(java.io.File(z_file).lastModified(), old_ms, ...
