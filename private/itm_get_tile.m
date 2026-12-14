@@ -29,9 +29,9 @@ function file = itm_get_tile(source, tile_lat, tile_lon, terrain_dir, download)
 %     5. For Copernicus, the bucket's tileList.txt (cached once): absent
 %        means ocean, without a request, so a network or proxy error is
 %        never mistaken for open water.
-%     6. Download with websave to a temporary file, validated as a raster,
-%        then renamed into place atomically (first writer wins), so several
-%        processes can share one cache folder.
+%     6. Download with websave to a temporary file, validated by reading
+%        the whole raster, then renamed into place atomically (first writer
+%        wins), so several processes can share one cache folder.
 %
 %   MATLAB_ITM_OFFLINE=1 turns downloads off whatever download says, so a
 %   compiled app on a machine without internet reports a missing tile
