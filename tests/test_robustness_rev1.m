@@ -133,6 +133,36 @@ classdef test_robustness_rev1 < matlab.unittest.TestCase
             tc.verifyEqual(itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=false), z_ref);
         end
 
+        function cache_unreadable_for_a_moment_is_kept(tc)
+            % On a network folder a reader can fail to open a side file for
+            % a moment while another process replaces it. The reader must
+            % look again before deleting a good decoded copy. Here the
+            % .rcache.mat can't be read until a timer restores it; timers
+            % only run while MATLAB pauses, so without a retry the copy is
+            % deleted and rewritten (new .zcache time), and with one it is
+            % kept (the old time stays).
+            tc.assumeFalse(ispc, 'File permissions work differently on Windows');
+            src = tc.cached_tile('USGS_1_n39w077.tif');
+            dir_ = tc.tile_folder_with(src);
+            [la, lo] = tc.points(38, -77, 200);
+            clear functions %#ok<CLFUNC>
+            z_ref = itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=false);
+            z_file = fullfile(dir_, 'usgs3dep', 'USGS_1_n39w077.tif.zcache');
+            r_file = fullfile(dir_, 'usgs3dep', 'USGS_1_n39w077.tif.rcache.mat');
+            old_ms = 946684800000;                       % 2000-01-01 in ms since 1970
+            java.io.File(z_file).setLastModified(old_ms);
+            fileattrib(r_file, '-r', 'a');
+            tc.addTeardown(@() fileattrib(r_file, '+r', 'a'));
+            tm = timer(StartDelay=0.01, TimerFcn=@(~, ~) fileattrib(r_file, '+r', 'a'));
+            tc.addTeardown(@() delete(tm));
+            clear functions %#ok<CLFUNC>
+            start(tm);
+            z = itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=false);
+            tc.verifyEqual(z, z_ref);
+            tc.verifyEqual(java.io.File(z_file).lastModified(), old_ms, ...
+                'decoded copy was deleted and rewritten instead of read again');
+        end
+
         function unreadable_tile_is_deleted_and_fetched_again(tc)
             % A GeoTIFF whose header reads but whose data is cut off (a
             % partial download or copy): the tile and its decoded cache are
