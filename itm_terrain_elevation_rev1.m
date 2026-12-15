@@ -35,9 +35,15 @@ function [z_m, info] = itm_terrain_elevation_rev1(lat_deg, lon_deg, options)
 %     cache_gb     Memory for decoded tiles, GB. Default: env
 %                  MATLAB_ITM_TILE_CACHE_GB, else 2 (about 38 one-arc-second
 %                  tiles). Oldest-used tiles are dropped first.
+%     window       Read only the part of a decoded tile that the points
+%                  need when that is under 30 percent of it and the tile
+%                  isn't in memory (true). The elevations are the same bit
+%                  for bit; a long path crosses many tiles and uses a thin
+%                  strip of each, so this avoids reading 52 MB per tile.
 %
 %   info returns per-point source codes (0 none/water, 1 3DEP 1",
-%   2 GLO-30, 3 GLO-90, 4 3DEP 1/3") and the tile files used.
+%   2 GLO-30, 3 GLO-90, 4 3DEP 1/3"), the tile files used, and n_window
+%   (tiles sampled through a windowed read).
 %
 %   Tile handling adapted from p2001_dem_tile_rev1 and
 %   p2001_terrain_profile_rev1 in nicklasorte/itu_p2001.
@@ -51,6 +57,7 @@ arguments
     options.terrain_dir (1,1) string = itm_default_terrain_dir()
     options.download (1,1) logical = true
     options.cache_gb (1,1) double {mustBePositive} = default_cache_gb()
+    options.window (1,1) logical = true
 end
 
 if ~isequal(size(lat_deg), size(lon_deg))
@@ -64,6 +71,7 @@ z = nan(numel(lat), 1);
 src = zeros(numel(lat), 1, 'uint8');
 in_tile = false(numel(lat), 1);
 files = strings(0, 1);
+n_window = 0;
 
 code_names = ["usgs3dep", "copernicus", "copernicus90", "usgs3dep13"];
 if options.source == "auto"
@@ -77,7 +85,8 @@ for s = 1:numel(order)
     if ~any(todo)
         break
     end
-    [z_s, has_tile, used] = sample_source(char(order(s)), lat(todo), lon(todo), options);
+    [z_s, has_tile, used, n_w] = sample_source(char(order(s)), lat(todo), lon(todo), options);
+    n_window = n_window + n_w;
     idx = find(todo);
     in_tile(idx(has_tile)) = true;
     got = ~isnan(z_s);
@@ -106,7 +115,7 @@ z_m = reshape(z, sz);
 info = struct('source_code', reshape(src, sz), ...
     'source_names', {{'none (0 m, water)', 'USGS 3DEP 1 arc-second', 'Copernicus GLO-30', ...
     'Copernicus GLO-90', 'USGS 3DEP 1/3 arc-second'}}, ...
-    'tiles', unique(files(files ~= "")));
+    'tiles', unique(files(files ~= "")), 'n_window', n_window);
 end
 
 function gb = default_cache_gb()
@@ -116,7 +125,8 @@ if ~(isfinite(gb) && gb > 0)
 end
 end
 
-function [z, has_tile, used] = sample_source(source, lat, lon, options)
+function [z, has_tile, used, n_window] = sample_source(source, lat, lon, options)
+n_window = 0;
 z = nan(size(lat));
 has_tile = false(size(lat));
 tlat = min(floor(lat), 89);
@@ -130,8 +140,17 @@ for k = 1:size(keys, 1)
     if file == ""
         continue
     end
-    [F, G] = tile_or_fetch_again(file, source, keys(k, 1), keys(k, 2), sidecar_dir, options);
     pick = which_tile == k;
+    if options.window
+        [z_w, ok] = sample_window(file, sidecar_dir, lat(pick), lon(pick), options.cache_gb);
+        if ok
+            z(pick) = z_w;
+            has_tile(pick) = true;
+            n_window = n_window + 1;
+            continue
+        end
+    end
+    [F, G] = tile_or_fetch_again(file, source, keys(k, 1), keys(k, 2), sidecar_dir, options);
     has_tile(pick) = true;
     % Clamp into the raster limits: Copernicus tiles stop one posting
     % short of their east and south edges; the sliver is under a pixel.
@@ -170,6 +189,7 @@ warning('itm:terrain:RefetchTile', 'Terrain tile %s can''t be read (%s); deletin
 delete_quietly(file);
 delete_quietly(side(1));
 delete_quietly(side(2));
+tile_meta(file, sidecar_dir, true);          % forget the remembered geometry
 file = itm_get_tile(source, tile_lat, tile_lon, char(options.terrain_dir), options.download, true);
 try
     [F, G] = tile_cache(file, sidecar_dir, options.cache_gb);
@@ -179,7 +199,113 @@ catch ME
 end
 end
 
-function [F, G] = tile_cache(file, sidecar_dir, cache_gb)
+function [z, ok] = sample_window(file, sidecar_dir, lat, lon, cache_gb)
+% Elevations from windows of the decoded tile on disk, read in bands of
+% columns: each band reads the rows its points span, so a path uses a thin
+% strip of the tile. ok is false when the tile is already in memory, has no
+% valid decoded copy yet, or the windows would cover over 30 percent of it;
+% the caller then loads the whole tile as before.
+%
+% Bit-identical to the whole-tile interpolant: each window is a block of
+% the same grid, the query is shifted by whole cells (exact in double), and
+% a window that touches a tile edge keeps the edge cells, so the half-pixel
+% 'nearest' border picks the same cell.
+% Built-ins considered: memmapfile (pages in 16 KB at a time, most of the
+% tile for a path); readgeoraster has no window on the decoded copy.
+z = [];
+ok = false;
+F = tile_cache(file, sidecar_dir, cache_gb, true);
+if ~isempty(F)
+    return
+end
+M = tile_meta(file, sidecar_dir);
+if isempty(M)
+    return
+end
+G = M.G;
+la = min(max(lat, G.lat_lim(1)), G.lat_lim(2));
+lo = min(max(lon, G.lon_lim(1)), G.lon_lim(2));
+[x, y] = intrinsic(G, la, lo);
+nr = M.sz(1);
+nc = M.sz(2);
+band_cols = 64;
+c0 = min(max(floor(x), 1), nc - 1);          % cell of each point: columns c0, c0 + 1
+r0 = min(max(floor(y), 1), nr - 1);
+[~, ~, ib] = unique(floor((c0 - 1) / band_cols));
+clo = accumarray(ib, c0, [], @min);
+chi = accumarray(ib, c0, [], @max) + 1;
+rlo = accumarray(ib, r0, [], @min);
+rhi = accumarray(ib, r0, [], @max) + 1;
+h = rhi - rlo + 1;
+w = chi - clo + 1;
+if sum(h .* w) > 0.3 * nr * nc
+    return
+end
+fid = fopen(M.zfile, 'r');
+if fid < 0
+    tile_meta(file, sidecar_dir, true);
+    return
+end
+closer = onCleanup(@() fclose(fid));
+zz = nan(size(x));
+for b = 1:numel(h)
+    % Rows rlo..rhi of columns clo..chi (the file is column-major single)
+    fseek(fid, 4 * ((clo(b) - 1) * nr + (rlo(b) - 1)), 'bof');
+    [Zs, count] = fread(fid, [h(b), w(b)], sprintf('%d*single=>single', h(b)), 4 * (nr - h(b)));
+    if count ~= h(b) * w(b)
+        tile_meta(file, sidecar_dir, true);   % short file: let the full read repair it
+        return
+    end
+    Fs = griddedInterpolant(Zs, 'linear', 'nearest');
+    m = ib == b;
+    zz(m) = Fs(y(m) - (rlo(b) - 1), x(m) - (clo(b) - 1));
+end
+z = zz;
+ok = true;
+end
+
+function M = tile_meta(file, sidecar_dir, forget)
+% Geometry and size of a tile's decoded copy, remembered for the session
+% (a small .mat read per tile otherwise). Empty when there is no decoded
+% copy or its size doesn't match; nothing is remembered then.
+persistent memo
+if isempty(memo)
+    memo = containers.Map('KeyType', 'char', 'ValueType', 'any');
+end
+key = char(file);
+if nargin >= 3 && forget
+    if isKey(memo, key)
+        remove(memo, key);
+    end
+    M = [];
+    return
+end
+if isKey(memo, key)
+    M = memo(key);
+    return
+end
+M = [];
+[~, base, ext] = fileparts(file);
+side = string(fullfile(sidecar_dir, base + ext));
+zfile = side + ".zcache";
+rfile = side + ".rcache.mat";
+if ~(isfile(zfile) && isfile(rfile))
+    return
+end
+try
+    s = load(rfile, 'R', 'sz');
+    d = dir(zfile);
+    if ~isscalar(d) || d.bytes ~= 4 * prod(s.sz)
+        return
+    end
+    M = struct('G', geometry(s.R), 'sz', s.sz, 'zfile', char(zfile));
+    memo(key) = M;
+catch
+    M = [];
+end
+end
+
+function [F, G] = tile_cache(file, sidecar_dir, cache_gb, peek)
 % Least-recently-used in-memory cache of tile interpolants, capped by size.
 % Decoding a GeoTIFF (LZW) takes about 170 ms; the decoded grid is also
 % kept on disk in this tool's cache (<tile>.zcache and <tile>.rcache.mat),
@@ -194,6 +320,11 @@ if ~isempty(hit)
     stamps(hit) = now_counter();
     F = interps{hit};
     G = refs{hit};
+    return
+end
+if nargin >= 4 && peek          % only report what is in memory
+    F = [];
+    G = [];
     return
 end
 [~, base, ext] = fileparts(file);
