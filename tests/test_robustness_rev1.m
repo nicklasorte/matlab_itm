@@ -133,6 +133,51 @@ classdef test_robustness_rev1 < matlab.unittest.TestCase
             tc.verifyEqual(itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=false), z_ref);
         end
 
+        function tile_unreadable_for_a_moment_is_kept(tc)
+            % Red team RT-01 (December 15, 2026): a tile that can't be read
+            % for a moment (a network folder, another process) must be read
+            % again, not deleted. The GeoTIFF can't be read until a
+            % background shell restores it 0.2 s after the call starts; there
+            % are no decoded side files, so the tile itself is opened.
+            % Expected: z equals z_ref and the tile stays on disk.
+            tc.assumeFalse(ispc, 'File permissions work differently on Windows');
+            src = tc.cached_tile('USGS_1_n39w077.tif');
+            dir_ = tc.tile_folder_with(src);
+            [la, lo] = tc.points(38, -77, 200);
+            tif = fullfile(dir_, 'usgs3dep', 'USGS_1_n39w077.tif');
+            clear functions %#ok<CLFUNC>
+            z_ref = itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=false);
+            delete([tif '.zcache']);
+            delete([tif '.rcache.mat']);
+            jf = java.io.File(tif);
+            tc.assumeTrue(jf.setReadable(false, false), 'Read permission can''t be removed here');
+            tc.addTeardown(@() jf.setReadable(true, false));
+            clear functions %#ok<CLFUNC>
+            status = system(sprintf('(sleep 0.2; chmod a+r "%s") > /dev/null 2>&1 &', tif));
+            tc.assertEqual(status, 0);
+            z = itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=false);
+            tc.verifyEqual(z, z_ref);
+            tc.verifyTrue(isfile(tif), 'a readable tile was deleted');
+        end
+
+        function bad_tile_kept_when_downloads_are_off(tc)
+            % Red team RT-01: with downloads off, a tile that stays unreadable
+            % is reported, never deleted (it may be the only copy). Expected:
+            % itm:terrain:BadTile, and the file is still there.
+            src = tc.cached_tile('USGS_1_n39w077.tif');
+            dir_ = tc.tile_folder_with(src);
+            tif = fullfile(dir_, 'usgs3dep', 'USGS_1_n39w077.tif');
+            b = read_bytes(tif);
+            fid = fopen(tif, 'w');
+            fwrite(fid, b(1:floor(numel(b) / 2)));      % cut in half: header reads, data doesn't
+            fclose(fid);
+            [la, lo] = tc.points(38, -77, 20);
+            clear functions %#ok<CLFUNC>
+            tc.verifyError(@() itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=false), ...
+                'itm:terrain:BadTile');
+            tc.verifyTrue(isfile(tif), 'the only copy of a tile was deleted with downloads off');
+        end
+
         function cache_unreadable_for_a_moment_is_kept(tc)
             % On a network folder a reader can fail to open a side file for
             % a moment while another process replaces it. The reader must
