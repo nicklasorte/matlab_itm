@@ -144,11 +144,11 @@ classdef test_robustness_rev1 < matlab.unittest.TestCase
             src = tc.cached_tile('USGS_1_n39w077.tif');
             dir_ = tc.tile_folder_with(src);
             [la, lo] = tc.points(38, -77, 200);
-            tif = fullfile(dir_, 'usgs3dep', 'USGS_1_n39w077.tif');
+            tif = string(fullfile(dir_, 'usgs3dep', 'USGS_1_n39w077.tif'));
             clear functions %#ok<CLFUNC>
             z_ref = itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=false);
-            delete([tif '.zcache']);
-            delete([tif '.rcache.mat']);
+            delete(tif + ".zcache");
+            delete(tif + ".rcache.mat");
             jf = java.io.File(tif);
             tc.assumeTrue(jf.setReadable(false, false), 'Read permission can''t be removed here');
             tc.addTeardown(@() jf.setReadable(true, false));

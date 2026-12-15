@@ -151,7 +151,17 @@ function [F, G] = tile_or_fetch_again(file, source, tile_lat, tile_lon, sidecar_
 % or copy whose header reads but whose data is cut off), delete it and its
 % decoded cache, fetch it again once, and read it again. A bad tile in
 % another tool's cache (itu_p2001, earlier defaults) isn't deleted: the
-% error names it.
+% error names it. The tile is read again after 0.5 s before it counts as
+% bad, since a network folder can fail an open for a moment; with downloads
+% off it is never deleted (it may be the only copy), and the error names it
+% (red team RT-01, December 15, 2026).
+try
+    [F, G] = tile_cache(file, sidecar_dir, options.cache_gb);
+    return
+catch ME
+    first = ME;
+end
+pause(0.5);                                      % bounded: one more read
 try
     [F, G] = tile_cache(file, sidecar_dir, options.cache_gb);
     return
@@ -164,6 +174,10 @@ side = string(fullfile(sidecar_dir, base + ext)) + [".zcache", ".rcache.mat"];
 if ~own
     error('itm:terrain:BadTile', ['Terrain tile %s, in another tool''s cache, can''t be read: %s ' ...
         'Delete it (and %s, %s if they exist) and run again.'], file, first.message, side(1), side(2));
+end
+if ~options.download
+    error('itm:terrain:BadTile', ['Terrain tile %s can''t be read: %s Downloads are off, so it was ' ...
+        'kept. Replace it (and delete %s, %s if they exist) and run again.'], file, first.message, side(1), side(2));
 end
 warning('itm:terrain:RefetchTile', 'Terrain tile %s can''t be read (%s); deleting it and fetching it again.', ...
     file, first.message);
