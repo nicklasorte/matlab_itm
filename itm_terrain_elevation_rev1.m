@@ -158,8 +158,8 @@ function [F, G] = tile_or_fetch_again(file, source, tile_lat, tile_lon, sidecar_
 try
     [F, G] = tile_cache(file, sidecar_dir, options.cache_gb);
     return
-catch ME
-    first = ME;
+catch
+    % fall through: read once more after a pause
 end
 pause(0.5);                                      % bounded: one more read
 try
