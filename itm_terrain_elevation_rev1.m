@@ -35,11 +35,13 @@ function [z_m, info] = itm_terrain_elevation_rev1(lat_deg, lon_deg, options)
 %     cache_gb     Memory for decoded tiles, GB. Default: env
 %                  MATLAB_ITM_TILE_CACHE_GB, else 2 (about 38 one-arc-second
 %                  tiles). Oldest-used tiles are dropped first.
-%     window       Read only the part of a decoded tile that the points
-%                  need when that is under 30 percent of it and the tile
+%     window       Read only the blocks of a decoded tile that the points
+%                  need when that is under 30 percent of them and the tile
 %                  isn't in memory (true). The elevations are the same bit
 %                  for bit; a long path crosses many tiles and uses a thin
 %                  strip of each, so this avoids reading 52 MB per tile.
+%                  The first whole-tile read of a tile writes its blocked
+%                  copy (<tile>.zblk128, the size of the decoded copy).
 %
 %   info returns per-point source codes (0 none/water, 1 3DEP 1",
 %   2 GLO-30, 3 GLO-90, 4 3DEP 1/3"), the tile files used, and n_window
@@ -189,6 +191,7 @@ warning('itm:terrain:RefetchTile', 'Terrain tile %s can''t be read (%s); deletin
 delete_quietly(file);
 delete_quietly(side(1));
 delete_quietly(side(2));
+delete_quietly(string(fullfile(sidecar_dir, base + ext)) + block_ext());
 tile_meta(file, sidecar_dir, true);          % forget the remembered geometry
 file = itm_get_tile(source, tile_lat, tile_lon, char(options.terrain_dir), options.download, true);
 try
@@ -200,18 +203,21 @@ end
 end
 
 function [z, ok] = sample_window(file, sidecar_dir, lat, lon, cache_gb)
-% Elevations from windows of the decoded tile on disk, read in bands of
-% columns: each band reads the rows its points span, so a path uses a thin
-% strip of the tile. ok is false when the tile is already in memory, has no
-% valid decoded copy yet, or the windows would cover over 30 percent of it;
-% the caller then loads the whole tile as before.
+% Elevations from the blocks of the tile's blocked decoded copy that the
+% points need (<tile>.zblk128: 128-by-128 blocks, each one contiguous on
+% disk), so a path reads a thin strip of the tile, not all 52 MB. ok is
+% false when the tile is already in memory, has no valid blocked copy yet
+% (the whole-tile read writes one), or the points need over 30 percent of
+% the blocks; the caller then loads the whole tile as before.
 %
-% Bit-identical to the whole-tile interpolant: each window is a block of
-% the same grid, the query is shifted by whole cells (exact in double), and
-% a window that touches a tile edge keeps the edge cells, so the half-pixel
-% 'nearest' border picks the same cell.
-% Built-ins considered: memmapfile (pages in 16 KB at a time, most of the
-% tile for a path); readgeoraster has no window on the decoded copy.
+% Bit-identical to the whole-tile read: the blocks are placed at their
+% cells in a tile-sized array and the same interpolant is evaluated; every
+% cell a point uses (its 2-by-2 cell, which also holds the nearest cell
+% for the half-pixel border) is in a block that was read.
+% Built-ins considered: fread with a skip (85 times slower than fseek for
+% these gaps), memmapfile (pages in most of a column-major file for an
+% east-west path); readgeoraster has no window on the decoded copy.
+persistent P                       % tile-sized scratch, NaN outside the blocks in use
 z = [];
 ok = false;
 F = tile_cache(file, sidecar_dir, cache_gb, true);
@@ -228,46 +234,64 @@ lo = min(max(lon, G.lon_lim(1)), G.lon_lim(2));
 [x, y] = intrinsic(G, la, lo);
 nr = M.sz(1);
 nc = M.sz(2);
-band_cols = 64;
-c0 = min(max(floor(x), 1), nc - 1);          % cell of each point: columns c0, c0 + 1
-r0 = min(max(floor(y), 1), nr - 1);
-[~, ~, ib] = unique(floor((c0 - 1) / band_cols));
-clo = accumarray(ib, c0, [], @min);
-chi = accumarray(ib, c0, [], @max) + 1;
-rlo = accumarray(ib, r0, [], @min);
-rhi = accumarray(ib, r0, [], @max) + 1;
-h = rhi - rlo + 1;
-w = chi - clo + 1;
-if sum(h .* w) > 0.3 * nr * nc
+B = M.block;
+nbr = ceil(nr / B);
+nbc = ceil(nc / B);
+r0 = min(max(floor(y), 1), nr - 1);          % each point uses rows r0, r0 + 1
+c0 = min(max(floor(x), 1), nc - 1);          % and columns c0, c0 + 1
+bi = [floor((r0 - 1) / B), floor(r0 / B)];   % zero-based block row of each
+bj = [floor((c0 - 1) / B), floor(c0 / B)];
+id = unique([bi(:, 1) + nbr * bj(:, 1); bi(:, 2) + nbr * bj(:, 1); ...
+    bi(:, 1) + nbr * bj(:, 2); bi(:, 2) + nbr * bj(:, 2)]);     % sorted: file order
+if numel(id) > 0.3 * nbr * nbc
     return
 end
-fid = fopen(M.zfile, 'r');
+fid = fopen(M.bfile, 'r');
 if fid < 0
     tile_meta(file, sidecar_dir, true);
     return
 end
 closer = onCleanup(@() fclose(fid));
-zz = nan(size(x));
-for b = 1:numel(h)
-    % Rows rlo..rhi of columns clo..chi (the file is column-major single)
-    fseek(fid, 4 * ((clo(b) - 1) * nr + (rlo(b) - 1)), 'bof');
-    [Zs, count] = fread(fid, [h(b), w(b)], sprintf('%d*single=>single', h(b)), 4 * (nr - h(b)));
-    if count ~= h(b) * w(b)
-        tile_meta(file, sidecar_dir, true);   % short file: let the full read repair it
+if ~isequal(size(P), [nr, nc])
+    P = nan(nr, nc, 'single');
+end
+i0 = mod(id, nbr) * B;
+j0 = floor(id / nbr) * B;
+h = min(B, nr - i0);
+w = min(B, nc - j0);
+k = 1;
+n = numel(id);
+while k <= n
+    e = k;                                   % blocks next to each other in the file: one read
+    while e < n && id(e + 1) == id(e) + 1
+        e = e + 1;
+    end
+    fseek(fid, 4 * B * B * id(k), 'bof');
+    [blk, count] = fread(fid, B * B * (e - k + 1), '*single');
+    if count ~= B * B * (e - k + 1)
+        P = [];                              % short file: the whole-tile read repairs it
+        tile_meta(file, sidecar_dir, true);
         return
     end
-    Fs = griddedInterpolant(Zs, 'linear', 'nearest');
-    m = ib == b;
-    zz(m) = Fs(y(m) - (rlo(b) - 1), x(m) - (clo(b) - 1));
+    blk = reshape(blk, B, B, []);
+    for m = k:e
+        P(i0(m) + (1:h(m)), j0(m) + (1:w(m))) = blk(1:h(m), 1:w(m), m - k + 1);
+    end
+    k = e + 1;
 end
-z = zz;
+F = griddedInterpolant(P, 'linear', 'nearest');
+z = F(y, x);
+clear F                                      % so the scratch is changed in place
+for m = 1:n
+    P(i0(m) + (1:h(m)), j0(m) + (1:w(m))) = NaN;
+end
 ok = true;
 end
 
 function M = tile_meta(file, sidecar_dir, forget)
-% Geometry and size of a tile's decoded copy, remembered for the session
-% (a small .mat read per tile otherwise). Empty when there is no decoded
-% copy or its size doesn't match; nothing is remembered then.
+% Geometry and size of a tile's blocked decoded copy, remembered for the
+% session (a small .mat read per tile otherwise). Empty when there is no
+% blocked copy or its size doesn't match; nothing is remembered then.
 persistent memo
 if isempty(memo)
     memo = containers.Map('KeyType', 'char', 'ValueType', 'any');
@@ -287,18 +311,18 @@ end
 M = [];
 [~, base, ext] = fileparts(file);
 side = string(fullfile(sidecar_dir, base + ext));
-zfile = side + ".zcache";
+bfile = side + block_ext();
 rfile = side + ".rcache.mat";
-if ~(isfile(zfile) && isfile(rfile))
+if ~(isfile(bfile) && isfile(rfile))
     return
 end
 try
     s = load(rfile, 'R', 'sz');
-    d = dir(zfile);
-    if ~isscalar(d) || d.bytes ~= 4 * prod(s.sz)
+    d = dir(bfile);
+    if ~isscalar(d) || d.bytes ~= block_bytes(s.sz)
         return
     end
-    M = struct('G', geometry(s.R), 'sz', s.sz, 'zfile', char(zfile));
+    M = struct('G', geometry(s.R), 'sz', s.sz, 'bfile', char(bfile), 'block', block_size());
     memo(key) = M;
 catch
     M = [];
@@ -357,6 +381,7 @@ if isfile(zfile) && isfile(rfile)
         [ok, Z, R] = read_sidecars(zfile, rfile);
     end
     if ok
+        write_blocks(Z, string(sidecar_base) + block_ext());
         return
     end
     % Corrupt or partial cache: remove it so it is rewritten from the
@@ -371,6 +396,47 @@ if ~isempty(info.MissingDataIndicator)
 end
 Z(Z < -1000) = NaN;            % guard against unflagged fill values
 write_sidecars(Z, R, zfile, rfile);
+write_blocks(Z, string(sidecar_base) + block_ext());
+end
+
+function b = block_size()
+b = 128;
+end
+
+function e = block_ext()
+e = ".zblk" + block_size();
+end
+
+function n = block_bytes(sz)
+n = 4 * block_size()^2 * ceil(sz(1) / block_size()) * ceil(sz(2) / block_size());
+end
+
+function write_blocks(Z, bfile)
+% The decoded grid again, as 128-by-128 blocks (block row first, edge
+% blocks padded with NaN), each contiguous on disk for sample_window.
+% Best effort, written once: a read-only folder just means whole-tile reads.
+try
+    d = dir(bfile);
+    if isscalar(d) && d.bytes == block_bytes(size(Z))
+        return
+    end
+    B = block_size();
+    nbr = ceil(size(Z, 1) / B);
+    nbc = ceil(size(Z, 2) / B);
+    P = nan(nbr * B, nbc * B, 'single');
+    P(1:size(Z, 1), 1:size(Z, 2)) = Z;
+    P = permute(reshape(P, B, nbr, B, nbc), [1 3 2 4]);     % B-by-B-by-block row-by-block column
+    [~, token] = fileparts(tempname);
+    tmp = bfile + "." + token + ".part";
+    fid = fopen(tmp, 'w');
+    if fid < 0
+        return
+    end
+    fwrite(fid, P, 'single');
+    fclose(fid);
+    itm_publish_file(tmp, bfile);
+catch
+end
 end
 
 function [ok, Z, R] = read_sidecars(zfile, rfile)

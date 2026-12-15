@@ -82,19 +82,35 @@ classdef test_tile_window_rev1 < matlab.unittest.TestCase
             tc.verifyTrue(isequaln(z2, z3));
         end
 
-        function cut_off_decoded_copy_is_rebuilt(tc)
-            % A decoded copy cut in half: the windowed read must not use it
+        function cut_off_blocked_copy_is_rebuilt(tc)
+            % A blocked copy cut in half: the windowed read must not use it,
+            % and the whole-tile read writes it again
             t = linspace(0, 1, 500)';
             la = 38.1 + 0.8*t; lo = -76.9 + 0.8*t;
             z_ref = itm_terrain_elevation_rev1(la, lo, terrain_dir=tc.dir_, download=false, window=false);
-            zfile = fullfile(tc.dir_, 'usgs3dep', 'USGS_1_n39w077.tif.zcache');
-            full_bytes = dir(zfile).bytes;
-            fid = fopen(zfile, 'r'); b = fread(fid, floor(full_bytes/2), '*uint8'); fclose(fid);
-            fid = fopen(zfile, 'w'); fwrite(fid, b); fclose(fid);
+            bfile = fullfile(tc.dir_, 'usgs3dep', 'USGS_1_n39w077.tif.zblk128');
+            full_bytes = dir(bfile).bytes;
+            % 3612 rows and columns: 29 blocks each way, 29*29*128*128*4 bytes
+            tc.verifyEqual(full_bytes, 29*29*128*128*4);
+            fid = fopen(bfile, 'r'); b = fread(fid, floor(full_bytes/2), '*uint8'); fclose(fid);
+            fid = fopen(bfile, 'w'); fwrite(fid, b); fclose(fid);
             clear functions %#ok<CLFUNC>
-            z = itm_terrain_elevation_rev1(la, lo, terrain_dir=tc.dir_, download=false);
+            [z, info] = itm_terrain_elevation_rev1(la, lo, terrain_dir=tc.dir_, download=false);
+            tc.verifyEqual(info.n_window, 0);
             tc.verifyTrue(isequaln(z, z_ref));
-            tc.verifyEqual(dir(zfile).bytes, full_bytes, 'decoded copy not rebuilt');
+            tc.verifyEqual(dir(bfile).bytes, full_bytes, 'blocked copy not rebuilt');
+        end
+
+        function many_tiles_reuse_the_scratch(tc)
+            % Two windowed calls in a row on different parts of the tile:
+            % the second must not see blocks left from the first
+            t = linspace(0, 1, 800)';
+            z1 = itm_terrain_elevation_rev1(38.05 + 0.1*t, -76.95 + 0.9*t, terrain_dir=tc.dir_, download=false);
+            [z2, i2] = itm_terrain_elevation_rev1(38.9 - 0.8*t, -76.5 + 0.02*t, terrain_dir=tc.dir_, download=false);
+            tc.verifyEqual(i2.n_window, 1);
+            clear functions %#ok<CLFUNC>
+            tc.verifyTrue(isequaln(z1, itm_terrain_elevation_rev1(38.05 + 0.1*t, -76.95 + 0.9*t, terrain_dir=tc.dir_, download=false, window=false)));
+            tc.verifyTrue(isequaln(z2, itm_terrain_elevation_rev1(38.9 - 0.8*t, -76.5 + 0.02*t, terrain_dir=tc.dir_, download=false, window=false)));
         end
     end
 end
