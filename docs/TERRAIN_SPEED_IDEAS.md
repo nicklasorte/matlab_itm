@@ -41,8 +41,9 @@ tiles, LZW compression (code 5).
    file, find the 512-by-512 internal tiles the points fall in (and the
    neighbor cells the interpolation uses), read them with
    `Tiff.readEncodedTile`, place them in a tile-sized array, and evaluate
-   the same interpolant. A path through a 1-degree tile touches about 8
-   of its 64 internal tiles, so this reads about an eighth of the data,
+   the same interpolant. A straight path through a 1-degree tile
+   touches about 8 to 15 of its 64 internal tiles (8 along a row, up to
+   15 on a diagonal), so this reads an eighth to a quarter of the data,
    and nothing has to be written: no decoded copies (52 MB per tile) at
    all. Apply the same missing-value and `Z < -1000` rules as now. Keep
    the whole-tile read when the points need most of the tile. Check
