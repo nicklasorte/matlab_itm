@@ -35,7 +35,32 @@ The internal tile's values equal the matching block of `readgeoraster`
 output exactly (`isequaln`). The file is tiled 512 by 512, 64 internal
 tiles, LZW compression (code 5).
 
-## Ideas, ranked by expected time saved
+## Result: reading internal tiles was slower (December 14, 2026)
+
+Idea 1 below was built and tested on branch `tiff-tiles` (6 new tests,
+full suite passing, elevations bit-for-bit identical on real paths). It
+was not merged, because it was slower than the whole-tile read from the
+decoded copy:
+
+| Test (SSD free, about 840 MB/s) | Current code | Internal tiles |
+| --- | --- | --- |
+| 2 long-path receivers, one process, one after the other | 43 s | 49 s |
+| 4 long-path receivers, 4 processes at once | 55 s | 65 s |
+
+Each internal tile read took about 6 ms (LZW decode), and a long path
+needs about 5 per 1-degree tile, so about 30 ms per tile against about
+57 ms to read the whole 52 MB decoded copy at SSD speed. The savings were
+smaller than the cost of the tiles that still needed a whole read (over 30
+percent of their internal tiles) plus the geometry lookups. Reading the
+decoded copy straight from a fast SSD is already close to the best for
+this access pattern.
+
+What did help: an SSD instead of a hard drive (about 10 times), and not
+running other disk-heavy jobs during a run. With the SSD free, 4 workers
+do a long-path receiver in about 46 s, so 357 receivers take about
+70 minutes.
+
+## Ideas, ranked by expected time saved (before the measurement above)
 
 1. **Read only the internal GeoTIFF tiles a path needs.** For each tile
    file, find the 512-by-512 internal tiles the points fall in (and the
