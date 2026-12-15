@@ -420,6 +420,7 @@ try
     if isscalar(d) && d.bytes == block_bytes(size(Z))
         return
     end
+    delete_quietly(bfile);              % a cut-off copy: publishing keeps an existing file
     B = block_size();
     nbr = ceil(size(Z, 1) / B);
     nbc = ceil(size(Z, 2) / B);
