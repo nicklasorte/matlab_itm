@@ -136,9 +136,12 @@ classdef test_robustness_rev1 < matlab.unittest.TestCase
         function tile_unreadable_for_a_moment_is_kept(tc)
             % Red team RT-01 (December 15, 2026): a tile that can't be read
             % for a moment (a network folder, another process) must be read
-            % again, not deleted. The GeoTIFF can't be read until a
-            % background shell restores it 0.2 s after the call starts; there
-            % are no decoded side files, so the tile itself is opened.
+            % again, not deleted. The GeoTIFF can't be read until a timer
+            % restores it. A timer runs only when MATLAB yields, which the
+            % reader does only in its pause before the second read, so the
+            % first read always fails and the second always succeeds: a
+            % reader without the second read deletes the tile. There are no
+            % decoded side files, so the tile itself is opened.
             % Expected: z equals z_ref and the tile stays on disk.
             tc.assumeFalse(ispc, 'File permissions work differently on Windows');
             src = tc.cached_tile('USGS_1_n39w077.tif');
@@ -153,8 +156,9 @@ classdef test_robustness_rev1 < matlab.unittest.TestCase
             tc.assumeTrue(jf.setReadable(false, false), 'Read permission can''t be removed here');
             tc.addTeardown(@() jf.setReadable(true, false));
             clear functions %#ok<CLFUNC>
-            status = system(sprintf('(sleep 0.2; chmod a+r "%s") > /dev/null 2>&1 &', tif));
-            tc.assertEqual(status, 0);
+            t = timer(StartDelay=0.01, TimerFcn=@(~, ~) jf.setReadable(true, false));
+            tc.addTeardown(@() delete(t));
+            start(t);
             z = itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=false);
             tc.verifyEqual(z, z_ref);
             tc.verifyTrue(isfile(tif), 'a readable tile was deleted');
