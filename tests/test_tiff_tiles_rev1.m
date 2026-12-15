@@ -32,17 +32,26 @@ classdef test_tiff_tiles_rev1 < matlab.unittest.TestCase
     methods (Test)
         function paths_match_whole_tile(tc)
             % A diagonal, a north-south, and an east-west path, 2000 points
-            % each; the first call must use internal tiles, not the whole file
+            % each, one call per path. Internal tiles touched (8 by 8 grid):
+            % diagonal about 15, the others 8 each, all under the 30 percent
+            % limit (19.2 of 64), so each call reads internal tiles. All
+            % three in one call would touch about 27 and read the whole tile.
             t = linspace(0, 1, 2000)';
-            la = [38.02 + 0.95*t; 38.01 + 0.98*t; 38.4321 + 0*t];
-            lo = [-76.98 + 0.9*t; -76.3333 + 0*t; -76.99 + 0.98*t];
-            [zw, iw] = itm_terrain_elevation_rev1(la, lo, terrain_dir=tc.dir_, download=false);
-            tc.verifyEqual(iw.n_window, 1, 'internal tiles were not used');
+            P = {38.02 + 0.95*t, -76.98 + 0.9*t; 38.01 + 0.98*t, -76.3333 + 0*t; 38.4321 + 0*t, -76.99 + 0.98*t};
+            for p = 1:size(P, 1)
+                clear functions %#ok<CLFUNC>
+                [zw, iw] = itm_terrain_elevation_rev1(P{p, 1}, P{p, 2}, terrain_dir=tc.dir_, download=false);
+                tc.verifyEqual(iw.n_window, 1, sprintf('path %d: internal tiles were not used', p));
+                clear functions %#ok<CLFUNC>
+                [zf, jf] = itm_terrain_elevation_rev1(P{p, 1}, P{p, 2}, terrain_dir=tc.dir_, download=false, window=false);
+                tc.verifyEqual(jf.n_window, 0);
+                tc.verifyTrue(isequaln(zw, zf), sprintf('path %d: elevations differ from the whole tile', p));
+                tc.verifyEqual(iw.source_code, jf.source_code);
+            end
+            % All three at once: over the limit, so a whole read
             clear functions %#ok<CLFUNC>
-            [zf, jf] = itm_terrain_elevation_rev1(la, lo, terrain_dir=tc.dir_, download=false, window=false);
-            tc.verifyEqual(jf.n_window, 0);
-            tc.verifyTrue(isequaln(zw, zf), 'elevations differ from the whole tile');
-            tc.verifyEqual(iw.source_code, jf.source_code);
+            [~, ia] = itm_terrain_elevation_rev1(vertcat(P{:, 1}), vertcat(P{:, 2}), terrain_dir=tc.dir_, download=false);
+            tc.verifyEqual(ia.n_window, 0);
         end
 
         function internal_tile_borders_match(tc)
