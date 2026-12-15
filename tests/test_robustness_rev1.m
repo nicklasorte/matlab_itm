@@ -185,10 +185,12 @@ classdef test_robustness_rev1 < matlab.unittest.TestCase
 
         function unreadable_tile_is_deleted_and_fetched_again(tc)
             % A GeoTIFF whose header reads but whose data is cut off (a
-            % partial download or copy): the tile and its decoded cache are
-            % deleted and the tile is fetched again, once. With downloads
-            % off, the error says the tile is missing, and the bad file is
-            % gone so a connected run fetches it.
+            % partial download or copy): with downloads on, the tile and its
+            % decoded cache are deleted and the tile is fetched again, once.
+            % With downloads off, the error names the bad tile and the file
+            % is kept, since it may be the only copy (red team RT-01,
+            % December 15, 2026; this test expected TileMissing and a
+            % deleted file before that fix).
             src = tc.cached_tile('USGS_1_n39w077.tif');
             dir_ = tc.tile_folder_with(src);
             [la, lo] = tc.points(38, -77, 200);
@@ -204,9 +206,8 @@ classdef test_robustness_rev1 < matlab.unittest.TestCase
             write_bytes(tif, cut);
             clear functions %#ok<CLFUNC>
             tc.verifyError(@() itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=false), ...
-                'itm:terrain:TileMissing');
-            tc.verifyFalse(isfile(tif), 'the unreadable tile was not deleted');
-            write_bytes(tif, cut);
+                'itm:terrain:BadTile');
+            tc.verifyTrue(isfile(tif), 'the only copy of a tile was deleted with downloads off');
             clear functions %#ok<CLFUNC>
             z = itm_terrain_elevation_rev1(la, lo, terrain_dir=dir_, download=true);
             tc.verifyEqual(z, z_ref, 'elevations after fetching the tile again');
