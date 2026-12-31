@@ -50,6 +50,8 @@ function Q = inverse_ccdf(q)
 % Branch-free form of the C++: x = min(q, 1 - q), and the sign flip for
 % q > 0.5 is a multiplication by -1, so the values are bit-identical to
 % the logical-indexing form without the extra index arrays.
+% SOURCE: rational approximation 26.2.23 in Abramowitz and Stegun. It prints C_0 as 2.515517.
+% 2.515516 is kept, because these values must match the C++
 C_0 = 2.515516; C_1 = 0.802853; C_2 = 0.010328;
 D_1 = 1.432788; D_2 = 0.189269; D_3 = 0.001308;
 x = min(q, 1.0 - q);

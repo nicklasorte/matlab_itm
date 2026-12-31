@@ -33,5 +33,6 @@ icol = floor((lon_deg + 179.75) / 0.5 + 0.5);     % column 0 is 179.75 W
 irow = min(max(irow, 0), 359);
 icol = mod(icol, 720);
 climate = grid(sub2ind([360 720], irow + 1, icol + 1));
+% The map marks sea as 0. ITM takes 7, maritime temperate over sea
 climate(climate == 0) = 7;
 end

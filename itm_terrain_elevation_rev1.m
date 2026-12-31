@@ -101,6 +101,7 @@ if any(no_data & ~in_tile)
             nnz(land), strjoin(order, '/'), lat(k), lon(k));
     end
 end
+% ASSUMPTION: a point with no data in any source is water, at 0 m
 z(no_data) = 0;
 z_m = reshape(z, sz);
 info = struct('source_code', reshape(src, sz), ...
@@ -110,6 +111,7 @@ info = struct('source_code', reshape(src, sz), ...
 end
 
 function gb = default_cache_gb()
+% Memory for decoded tiles (GB): the environment variable, or 2
 gb = str2double(getenv('MATLAB_ITM_TILE_CACHE_GB'));
 if ~(isfinite(gb) && gb > 0)
     gb = 2;
@@ -117,6 +119,7 @@ end
 end
 
 function [z, has_tile, used] = sample_source(source, lat, lon, options)
+% Elevation (m) at the points from one source, by bilinear interpolation. NaN with no data
 z = nan(size(lat));
 has_tile = false(size(lat));
 tlat = min(floor(lat), 89);
@@ -228,8 +231,11 @@ end
 end
 
 function [Z, R] = read_tile(file, sidecar_base)
+% Decoded grid of a tile, from its cache files or from the GeoTIFF
 zfile = string(sidecar_base) + ".zcache";
 rfile = string(sidecar_base) + ".rcache.mat";
+% CACHE: the decoded grid, beside the tile. Delete the .zcache and .rcache.mat files to decode it
+% again
 if isfile(zfile) && isfile(rfile)
     [ok, Z, R] = read_sidecars(zfile, rfile);
     if ~ok
@@ -257,6 +263,7 @@ write_sidecars(Z, R, zfile, rfile);
 end
 
 function [ok, Z, R] = read_sidecars(zfile, rfile)
+% Read the two cache files. ok is false when they are missing, partial, or damaged
 ok = false;
 Z = [];
 R = [];
@@ -323,6 +330,7 @@ G.size = R.RasterSize;
 end
 
 function [x, y] = intrinsic(G, la, lo)
+% Column and row of the points in the tile, as fractions
 if G.fast
     x = (lo - G.lon_lim(1)) / G.dlon + 0.5;
     y = (G.lat_lim(2) - la) / G.dlat + 0.5;
@@ -352,6 +360,7 @@ clear restore
 end
 
 function c = now_counter()
+% A number that rises by 1 on every call, to order the tiles by last use
 persistent n
 if isempty(n), n = 0; end
 n = n + 1;

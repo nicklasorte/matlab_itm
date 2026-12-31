@@ -15,6 +15,7 @@ arguments
 end
 
 maps = itm_maps();          % repo data, app bundle, cache, or ITU download
+% SOURCE: N050.TXT from ITU-R P.452, sea-level surface refractivity (N-units)
 grid = maps.N050;
 
 % Grid: rows 90 N to 90 S, columns 0 to 360 E, 1.5 degree spacing.

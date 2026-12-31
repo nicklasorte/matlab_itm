@@ -34,6 +34,7 @@ persistent cached cached_key
 if strlength(maps_folder) == 0
     maps_folder = string(getenv('MATLAB_ITM_MAPS_DIR'));
 end
+% CACHE: the maps stay in memory for the session. Another MATLAB_ITM_MAPS_DIR loads them again
 if ~isempty(cached) && isequal(cached_key, maps_folder)
     maps = cached;
     return
@@ -102,6 +103,7 @@ end
 end
 
 function raw = parse_txt(folder)
+% Read the two ITU text files into the map struct
 raw = struct();
 raw.TropoClim = readmatrix(fullfile(folder, 'TropoClim.txt'), 'FileType', 'text');
 raw.N050 = readmatrix(fullfile(folder, 'N050.TXT'), 'FileType', 'text');
@@ -109,12 +111,14 @@ raw.source = "ITU-R P.617-3 TropoClim.txt; ITU-R P.452-16 N050.TXT";
 end
 
 function check_size(raw, name, sz)
+% Stop when a map is missing or has the wrong size
 if ~isfield(raw, name) || ~isequal(size(raw.(name)), sz)
     error('itm:maps:Corrupt', 'Map %s is missing or not %d x %d.', name, sz);
 end
 end
 
 function download_maps(folder)
+% Download the two ITU ZIP files, and extract the maps to the folder
 if getenv('MATLAB_ITM_OFFLINE') == "1"
     error('itm:maps:NotCached', ...
         ['The ITU maps are not cached in %s and MATLAB_ITM_OFFLINE is 1. Run itm_setup_rev1 ' ...

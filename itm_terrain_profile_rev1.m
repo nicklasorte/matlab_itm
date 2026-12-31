@@ -90,6 +90,7 @@ info = struct('distance_m', num2cell(d_m), 'azimuth_deg', num2cell(az), ...
     'midpoint_deg', num2cell([lat_mid, lon_mid], 2), 'spacing_m', num2cell(d_m ./ (n_pts - 1)), ...
     'lat_deg', lat_all, 'lon_deg', lon_all, 'elevation_m', z_all, 'source_code', src_all);
 for k = 1:n_paths
+    % OUTPUT: ITM profile [intervals; spacing (m); elevations (m) from transmitter to receiver]
     pfl{k} = [n_pts(k) - 1; d_m(k) / (n_pts(k) - 1); z_all{k}];
 end
 [info.source_names] = deal(zinfo.source_names);
@@ -100,6 +101,7 @@ end
 end
 
 function v = expand(v, n)
+% A column with one value for each path
 v = v(:);
 if isscalar(v)
     v = repmat(v, n, 1);

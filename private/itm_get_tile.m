@@ -54,6 +54,7 @@ key = sprintf('%s|%d|%d|%s|%s|%s', source, tile_lat, tile_lon, terrain_dir, ...
 if nargin >= 6 && forget && isKey(memo, key)
     remove(memo, key);
 end
+% CACHE: the path found first is used for the rest of the session. forget looks for it again
 if isKey(memo, key)
     file = memo(key);
     return
@@ -64,6 +65,7 @@ memo(key) = file;
 end
 
 function file = resolve(source, tile_lat, tile_lon, terrain_dir, download)
+% Path of the tile: this cache, a shared cache, or a download. "" when the source has no such tile
 [name, url, p2001_sub] = tile_name_url(source, tile_lat, tile_lon);
 folder = fullfile(terrain_dir, source);
 file = string(fullfile(folder, name));
@@ -130,6 +132,7 @@ itm_publish_file(tmp, file);
 end
 
 function [name, url, p2001_sub] = tile_name_url(source, tile_lat, tile_lon)
+% File name, download URL, and shared-cache subfolder of a tile
 switch source
     case {'usgs3dep', 'usgs3dep13'}
         % USGS names tiles by their north-west corner: n39w077 covers
@@ -160,6 +163,7 @@ end
 end
 
 function [res, bucket, p2001_sub] = copernicus_bucket(source)
+% Resolution code, storage bucket, and shared-cache subfolder of a Copernicus source
 if strcmp(source, 'copernicus90')
     res = '30'; bucket = 'copernicus-dem-90m'; p2001_sub = 'cop90';
 else
@@ -254,6 +258,7 @@ tf = any(lists.(source) == string(stem));
 end
 
 function ensure_folder(folder)
+% Create the folder when it does not exist
 if ~isfolder(folder)
     [ok, msg] = mkdir(folder);
     if ~ok && ~isfolder(folder)
@@ -270,6 +275,7 @@ t = string(t);
 end
 
 function delete_quietly(f)
+% Delete the file when it exists
 if isfile(f)
     delete(f);
 end

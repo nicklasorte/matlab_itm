@@ -78,6 +78,7 @@ txt = txt + ".";
 end
 
 function txt = local_which(idx, n)
+% " (link 3, 7)" for up to 10 links, or a count. Empty for a single link
 if n == 1
     txt = "";
 elseif numel(idx) <= 10

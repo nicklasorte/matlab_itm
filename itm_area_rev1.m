@@ -105,6 +105,7 @@ for k = numel(d_km):-1:1                  % backward: preallocates A_db and info
         options.location, options.climate, options.N_0, options.polarization, options.epsilon, ...
         options.sigma, options.mdvar, want_info, z);
     itm_validity(wbits, d_km(k), options.validity);
+    % OUTPUT: basic transmission loss (dB), one row for each distance
     if isscalar(d_km)
         A_db = A;
     else

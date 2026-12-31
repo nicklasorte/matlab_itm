@@ -53,6 +53,7 @@ else
     np = fix(pfl(1));
     p10 = fix(0.1 * np);
     h_acc = cumsum(pfl((p10:np - p10) + 3));     % sequential, like the C++ loop
+    % EQ: system height (m) = mean terrain elevation over the middle 80 percent of the profile
     h_sys_m = h_acc(end) / (np - 2 * p10 + 1);
 end
 
@@ -81,6 +82,7 @@ else
     mode_code = 4 + 4 * (q > 0) + 1 + (propmode == 3);
 end
 
+% OUTPUT: V_db is the reference attenuation less the variability at each percentage (dB)
 [V_db, extreme] = variability(z, h_e_m, delta_h_m, f_mhz, d_m, A_ref_db, climate, mdvar);
 wbits = bitor(uint32(warnings), uint32(any(extreme(:))) * uint32(8192));
 if lines.A_ref_undefined
@@ -94,6 +96,7 @@ if numel(V_db) ~= prod(out_size)
     % time) give one value for every requested percentage
     V_db = V_db + zeros(out_size);
 end
+% EQ: basic transmission loss (dB) = V_db + free-space loss
 A_db = reshape(V_db + A_fs_db, out_size);
 if ~all(isfinite(A_db), 'all')
     error('itm:NonFiniteLoss', 'ITM returned a non-finite loss (%g dB). Check the inputs and profile.', ...
@@ -130,6 +133,7 @@ end
 %  Input validation (ValidateInputs.cpp)
 %  ------------------------------------------------------------------------
 function validate_profile(pfl)
+% Stop when the profile is not [np, xi, z_0, ..., z_np] with finite values
 if ~all(isfinite(pfl))
     error('itm:InvalidProfile', 'pfl must contain only finite values.');
 end
@@ -191,6 +195,7 @@ end
 end
 
 function itm_error(code)
+% Stop with the message for an NTIA return code
 switch code
     case 1000, id = 'InvalidTxHeight';       msg = 'TX terminal height must be 0.5 to 3000 m.';
     case 1001, id = 'InvalidRxHeight';       msg = 'RX terminal height must be 0.5 to 3000 m.';
@@ -240,13 +245,18 @@ end
 %  Initialization (InitializePointToPoint.cpp, InitializeArea.cpp)
 %  ------------------------------------------------------------------------
 function [Z_g, gamma_e, N_s] = initialize_point_to_point(f_mhz, h_sys_m, N_0, pol, epsilon, sigma)
-gamma_a = 157e-9;
+% Ground impedance, effective earth curvature (1/m), and refractivity at the system height
+gamma_a = 157e-9;   % Curvature of the actual earth (1/m)
 if h_sys_m == 0.0
     N_s = N_0;
 else
+    % EQ: N_s (N-units) = N_0 * exp(-h_sys_m / 9460), with 9,460 m the scale height
     N_s = N_0 * exp(-h_sys_m / 9460.0);
 end
+% EQ: gamma_e (1/m) = gamma_a * (1 - 0.04665 * exp(N_s / 179.3)). The effective earth radius is
+% 1/gamma_e
 gamma_e = gamma_a * (1.0 - 0.04665 * exp(N_s / 179.3));
+% EQ: complex permittivity = epsilon + j * 18000 * sigma (S/m) / f_mhz
 ep_r = complex(epsilon, 18000 * sigma / f_mhz);
 Z_g = sqrt(ep_r - 1.0);
 if pol == 1
@@ -296,6 +306,8 @@ d_end_m = d_m - min(15.0 * h_m(2), 0.1 * d_hzn_m(2));
 delta_h_m = compute_delta_h(pfl, d_start_m, d_end_m);
 
 h_e_m = zeros(1, 2);
+% BRANCH: horizons that add to more than 1.5 path lengths mean a clear path. Other paths take the
+% effective heights from the terrain in front of each antenna
 if d_hzn_m(1) + d_hzn_m(2) > 1.5 * d_m
     % Well within line of sight: horizons from the smooth-earth fit
     [fit_tx, fit_rx] = linear_least_squares_fit(pfl, d_start_m, d_end_m);
@@ -471,6 +483,7 @@ d_3 = c_max(d_sML, d_ML + 5.0 * (a_e^2 / f_mhz)^(1.0 / 3.0));
 d_4 = d_3 + 10.0 * (a_e^2 / f_mhz)^(1.0 / 3.0);
 A_3 = diffraction_loss(d_3, d_hzn_m, h_e_m, Z_g, a_e, delta_h_m, h_m, theta_los, d_sML, f_mhz, area);
 A_4 = diffraction_loss(d_4, d_hzn_m, h_e_m, Z_g, a_e, delta_h_m, h_m, theta_los, d_sML, f_mhz, area);
+% EQ: diffraction line (dB) = A_d0 + M_d * distance (m), through the losses at d_3 and d_4
 M_d = (A_4 - A_3) / (d_4 - d_3);
 A_d0 = A_3 - M_d * d_3;
 nan_ = NaN;
@@ -487,6 +500,8 @@ if d_m < 1e3,     warnings = bitor(warnings, 64); end
 if d_m > 1000e3,  warnings = bitor(warnings, 8); end
 if d_m > 2000e3,  warnings = bitor(warnings, 16); end
 
+% BRANCH: paths inside the smooth-earth horizon distance are line of sight. Longer paths are
+% diffraction or troposcatter
 if d_m < d_sML
     % Line-of-sight region
     A_sML = d_sML * M_d + A_d0;
@@ -526,6 +541,7 @@ if d_m < d_sML
         end
     end
     A_o = A_sML - kHat_1 * d_sML - kHat_2 * log(d_sML);
+    % EQ: line-of-sight reference attenuation (dB) = A_o + kHat_1 * d + kHat_2 * ln(d), with d in m
     A_ref_db = A_o + kHat_1 * d_m + kHat_2 * log(d_m);
     propmode = 1;
     lines.d_0_m = d_0; lines.d_1_m = d_1; lines.A_1_db = A_1; lines.A_sML_db = A_sML;
@@ -550,6 +566,7 @@ else
     end
     lines.d_5_m = d_5; lines.d_6_m = d_6; lines.A_5_db = A_5; lines.A_6_db = A_6;
     lines.M_s = M_s; lines.A_s0_db = A_s0; lines.d_x_m = d_x;
+    % BRANCH: past d_x, the troposcatter line is lower than the diffraction line
     if d_m > d_x
         A_ref_db = M_s * d_m + A_s0;
         propmode = 3;
@@ -565,6 +582,7 @@ A_ref_db = c_max(A_ref_db, 0.0);
 end
 
 function A_d = diffraction_loss(d_m, d_hzn_m, h_e_m, Z_g, a_e, delta_h_m, h_m, theta_los, d_sML, f_mhz, area)
+% Diffraction attenuation (dB) at distance d_m: a blend of knife edge and smooth earth
 A_k = knife_edge_diffraction(d_m, f_mhz, a_e, theta_los, d_hzn_m);
 A_se = smooth_earth_diffraction(d_m, f_mhz, a_e, theta_los, d_hzn_m, h_e_m, Z_g);
 delta_h_dsML = terrain_roughness(d_sML, delta_h_m);
@@ -580,19 +598,24 @@ term1 = sqrt(1.0 + qk / q);
 d_ML = d_hzn_m(1) + d_hzn_m(2);
 q = (term1 + (-theta_los * a_e + d_ML) / d_m) * c_min(delta_h_d * f_mhz / 47.7, 6283.2);
 w = 25.1 / (25.1 + c_sqrt(q));
+% EQ: diffraction (dB) = w * smooth earth + (1 - w) * knife edge + clutter term A_fo. Rougher
+% terrain lowers w
 A_d = w * A_se + (1.0 - w) * A_k + A_fo;
 end
 
 function A_k = knife_edge_diffraction(d_m, f_mhz, a_e, theta_los, d_hzn_m)
+% Attenuation (dB) over two knife edges, one at each horizon
 d_ML = d_hzn_m(1) + d_hzn_m(2);
 theta_nlos = d_m / a_e - theta_los;
 d_nlos = d_m - d_ML;
+% 0.0795775 is 1/(4*pi), and f_mhz / 47.7 is the wave number (1/m)
 v_1 = 0.0795775 * (f_mhz / 47.7) * theta_nlos^2 * d_hzn_m(1) * d_nlos / (d_nlos + d_hzn_m(1));
 v_2 = 0.0795775 * (f_mhz / 47.7) * theta_nlos^2 * d_hzn_m(2) * d_nlos / (d_nlos + d_hzn_m(2));
 A_k = fresnel_integral(v_1) + fresnel_integral(v_2);
 end
 
 function A = fresnel_integral(v2)
+% Knife-edge attenuation (dB) from the square of the diffraction parameter
 if v2 < 5.76
     A = 6.02 + 9.11 * c_sqrt(v2) - 1.27 * v2;
 else
@@ -601,6 +624,7 @@ end
 end
 
 function A_se = smooth_earth_diffraction(d_m, f_mhz, a_e, theta_los, d_hzn_m, h_e_m, Z_g)
+% Attenuation (dB) over a smooth earth, from the three-radii method
 a_0 = 6370e3;
 THIRD = 1.0 / 3.0;
 theta_nlos = d_m / a_e - theta_los;
@@ -623,6 +647,7 @@ A_se = G_x - F_x_1 - F_x_2 - 20;
 end
 
 function result = height_function(x_km, K)
+% Height-gain term (dB) of the smooth-earth method, for a normalized distance x_km
 if x_km < 200.0
     w = -log(K);
     if K < 1e-5 || x_km * w^3 > 5495.0
@@ -643,6 +668,7 @@ end
 end
 
 function A_los = line_of_sight_loss(d_m, h_e_m, Z_g, delta_h_m, M_d, A_d0, d_sML, f_mhz)
+% Line-of-sight attenuation (dB): a blend of two-ray and extended diffraction
 delta_h_d = terrain_roughness(d_m, delta_h_m);
 sigma_h_d = sigma_h_function(delta_h_d);
 wn = f_mhz / 47.7;
@@ -657,13 +683,16 @@ if delta_phi > pi / 2.0
     delta_phi = pi - (pi / 2.0)^2 / delta_phi;
 end
 rr = complex(cos(delta_phi), -sin(delta_phi)) + R_e;
+% EQ: two-ray attenuation (dB) = -10*log10(|exp(-j*delta_phi) + R_e|^2)
 A_t = -10 * log10(real(rr)^2 + imag(rr)^2);
 A_d = M_d * d_m + A_d0;
 w = 1 / (1 + f_mhz * delta_h_m / c_max(10e3, d_sML));
+% EQ: line-of-sight attenuation (dB) = w * two-ray + (1 - w) * extended diffraction
 A_los = w * A_t + (1 - w) * A_d;
 end
 
 function [A_scat, h0] = troposcatter_loss(d_m, theta_hzn, d_hzn_m, h_e_m, a_e, N_s, f_mhz, theta_los, h0)
+% Troposcatter attenuation (dB). 1001 means that the method does not apply at this distance
 wn = f_mhz / 47.7;
 if h0 > 15.0
     H_0 = h0;
@@ -705,10 +734,13 @@ h0 = H_0;
 th = d_m / a_e - theta_los;
 D_0 = 40e3;
 H = 47.7;
+% EQ: scatter (dB) = F(th*d) + 10*log10(wn*H*th^4) - 0.1*(N_s - 301)*exp(-th*d/D_0) + H_0, with th
+% in rad
 A_scat = f_function(th * d_m) + 10 * c_log10(wn * H * th^4) - 0.1 * (N_s - 301.0) * exp(-th * d_m / D_0) + H_0;
 end
 
 function F_0 = f_function(td)
+% Attenuation function F (dB) of the scatter angle times the distance (m)
 a = [133.4, 104.6, 71.8];
 b = [0.332e-3, 0.212e-3, 0.157e-3];
 c = [-10, -2.5, 5];
@@ -723,6 +755,7 @@ F_0 = a(i) + b(i) * td + c(i) * c_log10(td);
 end
 
 function result = h0_function(r, eta_s)
+% Frequency gain function H_0 (dB), interpolated between the curves for whole values of eta_s
 eta_s = c_min(c_max(eta_s, 1), 5);
 i = fix(eta_s);
 q = eta_s - i;
@@ -740,14 +773,17 @@ h = 10 * log10(1 + a(j) * (1 / r)^4 + b(j) * (1.0 / r)^2);
 end
 
 function v = terrain_roughness(d_m, delta_h_m)
+% EQ: terrain irregularity at d_m (m) = delta_h_m * (1 - 0.8 * exp(-d_m / 50 km))
 v = delta_h_m * (1.0 - 0.8 * exp(-d_m / 50e3));
 end
 
 function v = sigma_h_function(delta_h_m)
+% EQ: terrain height standard deviation (m) = 0.78 * delta_h_m * exp(-0.5 * delta_h_m^0.25)
 v = 0.78 * delta_h_m * exp(-0.5 * delta_h_m^0.25);
 end
 
 function A = free_space_loss(d_m, f_mhz)
+% EQ: free-space loss (dB) = 32.45 + 20*log10(f_mhz) + 20*log10(d_km)
 A = 32.45 + 20.0 * log10(f_mhz) + 20.0 * log10(d_m / 1000.0);
 end
 
@@ -758,6 +794,7 @@ function [result, extreme] = variability(z, h_e_m, delta_h_m, f_mhz, d_m, A_ref_
 % Vectorized over the deviates in z (see itm_percentiles). Scalars stay
 % scalars and implicit expansion forms the output, which gives the same
 % values as expanding every array to the output size first.
+% SOURCE: curve-fit constants from Variability.cpp, one column for each radio climate, 1 to 7
 all_year = [ ...
     -9.67,   -0.62,    1.26,   -9.21,   -0.62,   -0.39,      3.15; ...
     12.7,     9.19,   15.5,     9.05,    9.19,    2.86,   857.9; ...
@@ -791,6 +828,7 @@ z_L = z.L;
 
 c = climate;
 wn = f_mhz / 47.7;
+% EQ: effective distance d_e (m), which puts the start of the scatter region at 130 km
 d_ex = sqrt(2 * a_9000 * h_e_m(1)) + sqrt(2 * a_9000 * h_e_m(2)) + (575.7e12 / wn)^THIRD;
 if d_m < d_ex
     d_e = 130e3 * d_m / d_ex;
@@ -813,6 +851,8 @@ end
 
 V_med = curve(all_year(1, c), all_year(2, c), all_year(3, c), all_year(4, c), all_year(5, c), d_e);
 
+% BRANCH: mdvar ones digit: 0 single message, 1 accidental, 2 mobile, 3 broadcast. A tens digit of 1
+% or 3 means no location variability, and 2 or 3 means no situation variability
 switch mdvar_internal
     case 0                       % single message
         z_T = z_S;
@@ -871,12 +911,16 @@ switch mdvar_internal
         Y_S = sqrt(Y_S_temp) .* z_S;
 end
 
+% EQ: attenuation (dB) = reference attenuation - median adjustment - Y_R (time, location) - Y_S
+% (situation)
 result = A_ref_db - V_med - Y_R - Y_S;
 neg = result < 0.0;
+% A negative attenuation is compressed, so the loss falls only a little below free space
 result(neg) = result(neg) .* (29.0 - result(neg)) ./ (29.0 - 10.0 * result(neg));
 end
 
 function v = curve(c1, c2, x1, x2, x3, d_e)
+% Curve fit of climate data against effective distance (m), in dB
 v = (c1 + c2 / (1.0 + ((d_e - x2) / x3)^2)) * ((d_e / x1)^2) / (1.0 + ((d_e / x1)^2));
 end
 
@@ -897,11 +941,13 @@ if a < b, y = a; else, y = b; end
 end
 
 function y = c_sqrt(x)
+% C sqrt(x): NaN for a negative x
 y = sqrt(abs(x));
 y(x < 0) = NaN;
 end
 
 function y = c_log10(x)
+% C log10(x): NaN for a negative x
 y = log10(abs(x));
 y(x < 0) = NaN;
 end

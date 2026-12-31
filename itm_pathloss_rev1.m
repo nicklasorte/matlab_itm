@@ -162,9 +162,12 @@ end
 % Radio climate (ITU-R P.617) and refractivity (ITU-R P.452), vectorized
 if isempty(options.climate) && options.climate_rule == "endpoints"
     % Sea is code 7, the largest, so min() picks a land terminal over sea
+    % ASSUMPTION: the lower climate code of the two ends applies to the whole path
     climate = min(itm_radio_climate_rev1(tx(:, 1), tx(:, 2)), itm_radio_climate_rev1(rx(:, 1), rx(:, 2)));
     climate_source = "ITU-R P.617 (lower terminal climate)";
 elseif isempty(options.climate)
+    % ASSUMPTION: the climate at the path midpoint applies to the whole path. A midpoint at sea takes
+    % the lower code of the two ends
     climate = itm_radio_climate_rev1(lat_mid, lon_mid);
     sea = climate == 7;
     if any(sea)
@@ -178,6 +181,7 @@ else
     climate_source = "user";
 end
 if isempty(options.N_0)
+    % ASSUMPTION: the refractivity at the path midpoint applies to the whole path
     N_0 = itm_surface_refractivity_rev1(lat_mid, lon_mid);
     N_0_source = "ITU-R P.452 N050 (path midpoint)";
 else
@@ -232,6 +236,7 @@ end
 end
 
 function v = expand(v, n, name)
+% A column with one value for each link
 v = v(:);
 if isscalar(v)
     v = repmat(v, n, 1);
@@ -241,6 +246,7 @@ end
 end
 
 function pol = parse_polarization(p)
+% 0 for horizontal, 1 for vertical
 if isnumeric(p) && isscalar(p) && (p == 0 || p == 1)
     pol = double(p);
 elseif (isstring(p) || ischar(p)) && any(strcmpi(p, ["vertical", "v"]))

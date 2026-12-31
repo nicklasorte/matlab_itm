@@ -84,6 +84,7 @@ summary = table(LA(:), LO(:), files(:, 1), files(:, 2), files(:, 3), files(:, 4)
 end
 
 function tf = tile_has_gaps(file)
+% True when there is no tile, or when part of it has no data
 if file == ""
     tf = true;
     return

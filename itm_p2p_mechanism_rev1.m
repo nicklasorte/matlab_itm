@@ -80,6 +80,8 @@ end
 
 n = size(sim_array_list_bs, 1);
 rel = reliability(:).';
+% ASSUMPTION: every path is over average ground, with epsilon 25 and sigma 0.02 S/m. mdvar 13 is
+% broadcast with no location variability
 args = {'confidence', confidence, 'polarization', Tpol, 'epsilon', 25, 'sigma', 0.02, 'mdvar', 13, ...
     'climate_rule', options.climate_rule, 'validity', options.validity, ...
     'terrain_source', options.terrain_source, 'terrain_dir', options.terrain_dir, ...
@@ -88,6 +90,8 @@ err_msg = strings(n, 1);
 
 try
     [L, ~, elev_deg, prop_mode] = itm_pathloss_rev1(sim_array_list_bs, sim_pt, FreqMHz, rel, args{:});
+    % OUTPUT: basic transmission loss (dB), links by reliabilities. It holds no clutter and no antenna
+    % gain
     dBloss = reshape(L, n, numel(rel));
 catch err
     if options.OnError == "error"
